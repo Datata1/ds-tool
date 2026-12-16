@@ -24,8 +24,13 @@ Ruf zuerst `setup_check` auf und geh die offenen Punkte der Reihe nach durch:
    (Token ebenfalls nur in die Einstellungen), Einladungslink aus `setup_check`, dann
    `discord_setup` (Server und Kanäle per Name auswählen lassen; für die Befehle an die Spieler
    einen Kanal für **private Threads** empfehlen, z.B. `#befehle`, und der SF-Rolle dort
-   „Threads verwalten“ geben), dann `discord_members` und `discord_assign` (Vorschläge zeigen,
-   der Spieler bestätigt).
+   „Threads verwalten“ geben; SF-Review und Ankündigung dürfen auch ein Thread sein: Name oder
+   Link des Threads, privater Thread → Bot dort einmal @erwähnen; heißt keine Rolle wie der
+   Stammes-Tag, wählt `discord_setup` die Rolle, die die meisten Mitglieder haben, als
+   Ping-Rolle; die Antwort listet alle Rollen, ändern mit `ping_role`, z.B. „Mitglied, SF“). Sieht der Bot
+   Kanäle nicht, fehlen ihm Kanalrechte: ein Admin gibt ihm eine Rolle wie die Mitglieder
+   (Kanal ansehen, senden, private Threads erstellen, in Threads senden). Dann
+   `discord_members` und `discord_assign` (Vorschläge zeigen, der Spieler bestätigt).
 5. **Google Docs** (optional): Google-Drive-Connector in Claude verbinden, oder ohne Connector
    den Browser-Weg (`operation_doc` mit `open_in_browser`).
 6. **Claude:** Bei der ersten Tool-Frage „Immer erlauben“ wählen.

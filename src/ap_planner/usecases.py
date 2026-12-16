@@ -28,6 +28,7 @@ from ap_planner.config import Settings, app_home
 from ap_planner.discord_bot import (
     DiscordClient,
     DiscordError,
+    Role,
     application_id,
     invite_url,
     pick_by_name,
@@ -1599,12 +1600,90 @@ def _choose_guild(
     return next((g for g in guilds if g["id"] == saved), None)
 
 
+def _set_channels(
+    client: DiscordClient,
+    guild_id: str,
+    channels: list[dict[str, str]],
+    refs: dict[str, str | None],
+    kanaele: dict[str, str],
+    im_thread: set[str],
+    names: dict[str, str],
+) -> list[str]:
+    """Resolve the given channels/threads into ``kanaele`` (in place); returns problems."""
+    probleme: list[str] = []
+    for alias, ref in refs.items():
+        if not ref:
+            continue
+        # the private threads per player need a real channel (no threads inside threads)
+        target = discord_sync.resolve_target(
+            client, guild_id, channels, ref, allow_thread=alias != "befehle"
+        )
+        if target is None:
+            hint = (
+                " Für die privaten Spieler-Threads muss es ein Textkanal sein."
+                if alias == "befehle"
+                else " Ein Thread geht auch: Rechtsklick auf den Thread → „Link kopieren“ "
+                "und den Link angeben."
+            )
+            probleme.append(f"Kanal {ref!r} nicht gefunden oder nicht eindeutig.{hint}")
+            continue
+        kanaele[alias] = target.id
+        names[target.id] = target.name
+        (im_thread.add if target.thread else im_thread.discard)(alias)
+    return probleme
+
+
+def _ping_roles(
+    client: DiscordClient,
+    guild_id: str,
+    roles: list[Role],
+    ping_role: str | None,
+    current: dict[str, str],
+    tag_roles: dict[str, str],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Extra roles the announcement pings: as given, else kept, else picked automatically
+    (the role most members have) when no role is named like the tribe tag."""
+    try:
+        members = client.members(guild_id)
+    except DiscordError:  # without "Server Members Intent": no counts, no automatic pick
+        members = []
+    ranked = discord_sync.role_counts(roles, members)
+    info: dict[str, Any] = {
+        "rollen_zur_auswahl": [
+            f"@{r.name}" + (f" ({n} Mitglieder)" if members else "") for r, n in ranked
+        ]
+    }
+    chosen = current
+    quiet: str | None = None
+    if ping_role:
+        pick = discord_sync.choose_ping_role(roles, ping_role, current)
+        chosen, quiet = pick.rollen, pick.quiet
+        if pick.problem:
+            info["ping_problem"] = pick.problem
+    elif not current and not tag_roles and (auto := discord_sync.auto_ping_role(roles, members)):
+        role, count = auto
+        chosen = {role.name: role.id}
+        quiet = None if role.mentionable else f"@{role.name}"
+        info["ping_automatisch"] = (
+            f"@{role.name} automatisch gewählt ({count} von {len(members)} Mitgliedern haben "
+            "sie). Ändern mit ping_role, z.B. „Mitglied, SF“; „keine“ = niemand anpingen."
+        )
+    if quiet:
+        info["ping_hinweis"] = (
+            f"{quiet} darf nicht von allen erwähnt werden. Entweder in Discord bei der Rolle "
+            "„Erlaube jedem, diese Rolle zu @erwähnen“ einschalten oder dem Bot das Recht "
+            "„@everyone, @here und alle Rollen erwähnen“ geben."
+        )
+    return chosen, info
+
+
 @usecase
 def discord_setup(
     server: str | None = None,
     review_channel: str | None = None,
     announce_channel: str | None = None,
     commands_channel: str | None = None,
+    ping_role: str | None = None,
 ) -> dict[str, Any]:
     """Discord einrichten - ohne IDs kopieren. Server und Kanäle per Name (oder ID).
 
@@ -1612,6 +1691,13 @@ def discord_setup(
     Kanal für das SF-Review, announce_channel = Kanal für die Ankündigung an die Spieler,
     commands_channel = Kanal, in dem jeder Spieler einen privaten Thread mit seinen Befehlen
     bekommt (empfohlen statt Direktnachrichten; optional).
+    SF-Review und Ankündigung dürfen auch ein Thread sein: Name eines offenen Threads oder
+    sein Link (Rechtsklick auf den Thread → „Link kopieren“). Privater Thread: den Bot einmal
+    im Thread erwähnen (@Bot), damit er ihn sieht. commands_channel muss ein Textkanal sein.
+    ping_role = Rolle(n), die die Ankündigung anpingt, z.B. „Mitglied“ oder „Mitglied, SF“
+    (zusätzlich zu Rollen, die wie der Stammes-Tag heißen); „keine“ = keine. Ohne Angabe
+    wird automatisch die Rolle gewählt, die die meisten Mitglieder haben, wenn keine Rolle
+    wie der Stammes-Tag heißt. Die Antwort listet alle Rollen zur Auswahl.
     Der Bot läuft nicht dauerhaft: er sendet nur, wenn hier im Chat discord_send ausgelöst wird.
     """
     if not settings.discord_bot_token:
@@ -1632,36 +1718,43 @@ def discord_setup(
         if guild is None:
             return {"server_zur_auswahl": [g["name"] for g in guilds]}
         channels = client.text_channels(guild["id"])
-        match = discord_sync.match_roles(client.roles(guild["id"]), _tribe_tags())
+        roles = client.roles(guild["id"])
+        match = discord_sync.match_roles(roles, _tribe_tags())
+        same_guild = guild["id"] == cfg.guild_id
+        ping_rollen = dict(cfg.ping_rollen) if same_guild else {}
+        kanaele = dict(cfg.kanaele) if same_guild else {}
+        im_thread = set(cfg.thread_kanaele) if same_guild else set()
+        names = {c["id"]: c["name"] for c in channels}
+        names |= {cfg.kanaele[a]: f"Thread ({cfg.kanaele[a]})" for a in im_thread & set(kanaele)}
+        refs = {"review": review_channel, "ankuendigung": announce_channel}
+        refs["befehle"] = commands_channel
+        probleme = _set_channels(client, guild["id"], channels, refs, kanaele, im_thread, names)
+        ping_rollen, ping_info = _ping_roles(
+            client, guild["id"], roles, ping_role, ping_rollen, match.found
+        )
+        if problem := ping_info.pop("ping_problem", None):
+            probleme.append(problem)
     except DiscordError as err:
         return {"error": str(err), "anleitung": DISCORD_TOKEN_STEPS}
     finally:
         client.close()
-    kanaele = dict(cfg.kanaele) if guild["id"] == cfg.guild_id else {}
-    probleme: list[str] = []
-    refs = (
-        ("review", review_channel),
-        ("ankuendigung", announce_channel),
-        ("befehle", commands_channel),
-    )
-    for alias, ref in refs:
-        if not ref:
-            continue
-        chan = pick_by_name(channels, ref)
-        if chan is None:
-            probleme.append(f"Kanal {ref!r} nicht gefunden oder nicht eindeutig.")
-        else:
-            kanaele[alias] = chan["id"]
     cfg = cfg.model_copy(
-        update={"guild_id": guild["id"], "kanaele": kanaele, "rollen": match.found}
+        update={
+            "guild_id": guild["id"],
+            "kanaele": kanaele,
+            "rollen": match.found,
+            "thread_kanaele": sorted(im_thread & set(kanaele)),
+            "ping_rollen": ping_rollen,
+        }
     )
     discord_sync.save_config(cfg, settings.world_dir)
-    names = {c["id"]: c["name"] for c in channels}
     out: dict[str, Any] = {
         "bot": bot.get("username"),
         "server": guild["name"],
         "kanaele": {alias: names.get(cid, cid) for alias, cid in kanaele.items()},
         "rollen": discord_sync.role_report(match),
+        "ping_rollen": [f"@{name}" for name in ping_rollen],
+        **ping_info,
         "probleme": probleme,
         "kanaele_liste": [c["name"] for c in channels],
         "server_liste": [g["name"] for g in guilds],

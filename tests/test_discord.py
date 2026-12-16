@@ -7,8 +7,17 @@ import pytest
 import respx
 
 from ap_planner import discord_sync
-from ap_planner.discord_bot import API, DiscordClient, DiscordError, Member
+from ap_planner.discord_bot import (
+    API,
+    DiscordClient,
+    DiscordError,
+    Member,
+    Role,
+    channel_id_from_link,
+    pick_by_name,
+)
 from ap_planner.export.announce import discord_player_dm, discord_players
+from ap_planner.models.discord import DiscordConfig
 from ap_planner.models.operation import Operation
 from ap_planner.models.plan import CommandType, Plan, PlannedCommand
 from ap_planner.models.world import Unit
@@ -229,3 +238,121 @@ def test_thread_update_pings_players() -> None:
     sent = op.sent_message("thread", "Graf")
     assert sent is not None
     assert sent.message_ids == ["101"]  # notice not tracked
+
+
+# --- SF review in a thread ------------------------------------------------------------
+
+
+def test_channel_id_from_link() -> None:
+    link = "https://discord.com/channels/111/222/"
+    assert channel_id_from_link(link) == "222"
+    assert channel_id_from_link("333") == "333"
+    assert channel_id_from_link("sf-review") is None
+
+
+@respx.mock
+def test_resolve_target_channel_thread_name_and_link() -> None:
+    respx.get(f"{API}/guilds/1/threads/active").respond(
+        json={"threads": [{"id": "50", "name": "SF Review", "parent_id": "10", "type": 11}]}
+    )
+    respx.get(f"{API}/channels/60").respond(
+        json={"id": "60", "name": "Altes Review", "parent_id": "10", "type": 12, "guild_id": "1"}
+    )
+    respx.get(f"{API}/channels/70").respond(
+        json={"id": "70", "name": "fremd", "type": 11, "guild_id": "999"}
+    )
+    channels = [{"id": "10", "name": "off"}, {"id": "11", "name": "ankündigungen"}]
+    client = DiscordClient("t")
+    try:
+        chan = discord_sync.resolve_target(client, "1", channels, "#ankündigungen")
+        assert chan == discord_sync.Target("11", "ankündigungen")
+        by_name = discord_sync.resolve_target(client, "1", channels, "sf review")
+        assert by_name == discord_sync.Target("50", "Thread „SF Review“ in #off", thread=True)
+        link = "https://discord.com/channels/1/60"
+        by_link = discord_sync.resolve_target(client, "1", channels, link)
+        assert by_link is not None
+        assert by_link.thread
+        assert by_link.id == "60"
+        # thread of another server, and threads where only channels are allowed
+        assert discord_sync.resolve_target(client, "1", channels, "70") is None
+        assert (
+            discord_sync.resolve_target(client, "1", channels, "SF Review", allow_thread=False)
+            is None
+        )
+    finally:
+        client.close()
+
+
+def test_review_in_thread_is_reopened_before_writing() -> None:
+    client = FakeDiscord()
+    msg = discord_sync.Outgoing("review", "review", "50", (), ["text"], in_thread=True)
+    op, action = discord_sync.deliver(client, _op(), msg)
+    assert action == "gesendet"
+    assert client.calls == [("unarchive", "50"), ("send", "50", "text")]
+
+    client.calls.clear()
+    changed = discord_sync.Outgoing("review", "review", "50", (), ["neu"], in_thread=True)
+    discord_sync.deliver(client, op, changed)
+    assert client.calls[0] == ("unarchive", "50")
+    assert client.calls[1][0] == "edit"
+
+
+def test_review_in_channel_is_not_unarchived() -> None:
+    client = FakeDiscord()
+    msg = discord_sync.Outgoing("review", "review", "10", (), ["text"])
+    discord_sync.deliver(client, _op(), msg)
+    assert client.calls == [("send", "10", "text")]
+
+
+def test_pick_by_name_ignores_emoji_and_short_partials() -> None:
+    chans = [
+        {"id": "1", "name": "😂・off-topic", "type": "0"},
+        {"id": "2", "name": "📢・ankündigungen", "type": "5"},
+    ]
+    assert pick_by_name(chans, "off") is None  # never "off-topic" for "off"
+    assert pick_by_name(chans, "#ankündigungen") == chans[1]
+    assert pick_by_name(chans, "off-topic") == chans[0]
+    chans.append({"id": "3", "name": "⚔・off", "type": "0"})
+    assert pick_by_name(chans, "off") == chans[2]
+
+
+def test_commands_channel_must_be_text_channel() -> None:
+    chans = [{"id": "2", "name": "📢・befehle", "type": "5"}]
+    client = DiscordClient("x")
+    target = discord_sync.resolve_target(client, "1", chans, "befehle", allow_thread=False)
+    assert target is None
+    target = discord_sync.resolve_target(client, "1", chans, "befehle")
+    assert target is not None
+    assert target.id == "2"
+
+
+def test_extra_ping_role_is_pinged_and_allowed() -> None:
+    roles = [Role("7", "Mitglied", True), Role("8", "Mitglieder-Alt", True)]
+    assert discord_sync.pick_role(roles, "@Mitglied") == roles[0]
+    cfg = DiscordConfig(rollen={"GBB": "5"}, ping_rollen={"Mitglied": "7"})
+    assert discord_sync.ping_role_ids(cfg) == ("5", "7")
+    assert discord_sync.role_ping(cfg) == "<@&5> <@&7>"
+    assert discord_sync.choose_ping_role(roles, "keine", {"Mitglied": "7"}).rollen == {}
+    bad = discord_sync.choose_ping_role(roles, "Gast", {"Mitglied": "7"})
+    assert bad.rollen == {"Mitglied": "7"}
+    assert bad.problem
+
+
+def test_auto_ping_role_is_the_role_most_members_have() -> None:
+    roles = [
+        Role("7", "Mitglied", True),
+        Role("8", "SF", True),
+        Role("9", "GBB APs", False, managed=True),
+    ]
+    members = [
+        Member("1", "a", None, None, ("7", "8")),
+        Member("2", "b", None, None, ("7",)),
+        Member("3", "c", None, None, ("7", "9")),
+        Member("4", "d", None, None, ()),
+    ]
+    ranked = discord_sync.role_counts(roles, members)
+    assert [(r.name, n) for r, n in ranked] == [("Mitglied", 3), ("SF", 1)]  # no bot role
+    assert discord_sync.auto_ping_role(roles, members) == (roles[0], 3)
+    assert discord_sync.auto_ping_role(roles, members[3:]) is None  # nobody has a role
+    both = discord_sync.choose_ping_role(roles, "Mitglied, @SF", {})
+    assert both.rollen == {"Mitglied": "7", "SF": "8"}

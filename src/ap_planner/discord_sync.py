@@ -15,7 +15,15 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from ap_planner.discord_bot import DiscordClient, DiscordError, Member, Role
+from ap_planner.discord_bot import (
+    THREAD_TYPES,
+    DiscordClient,
+    DiscordError,
+    Member,
+    Role,
+    channel_id_from_link,
+    pick_by_name,
+)
 from ap_planner.export.announce import (
     discord_player_dm,
     discord_players,
@@ -104,8 +112,111 @@ def unassigned_players(plan: Plan, cfg: DiscordConfig) -> list[str]:
     return [p for p in group_by_player(plan) if not cfg.spieler.get(p)]
 
 
+def ping_role_ids(cfg: DiscordConfig) -> tuple[str, ...]:
+    """Roles pinged in the announcement: tribe-tag roles plus the chosen extra roles."""
+    return tuple(dict.fromkeys([*cfg.rollen.values(), *cfg.ping_rollen.values()]))
+
+
 def role_ping(cfg: DiscordConfig) -> str:
-    return " ".join(f"<@&{rid}>" for rid in dict.fromkeys(cfg.rollen.values()))
+    return " ".join(f"<@&{rid}>" for rid in ping_role_ids(cfg))
+
+
+NO_ROLE = ("keine", "-", "none")
+
+
+@dataclass(frozen=True)
+class PingChoice:
+    rollen: dict[str, str]  # new ``ping_rollen``
+    problem: str | None = None
+    quiet: str | None = None  # chosen role that only "mention all roles" may ping
+
+
+def choose_ping_role(roles: list[Role], ref: str, current: dict[str, str]) -> PingChoice:
+    """Extra roles for the announcement from names/ids ("Mitglied, SF"); "keine" removes them.
+    Nothing changes if one of the names is unknown."""
+    if ref.strip().casefold() in NO_ROLE:
+        return PingChoice({})
+    chosen: dict[str, str] = {}
+    quiet: list[str] = []
+    for part in (p for p in ref.split(",") if p.strip()):
+        role = pick_role(roles, part)
+        if role is None:
+            return PingChoice(
+                current, f"Rolle {part.strip()!r} nicht gefunden oder nicht eindeutig."
+            )
+        chosen[role.name] = role.id
+        if not role.mentionable:
+            quiet.append(role.name)
+    return PingChoice(chosen, quiet=", ".join(f"@{q}" for q in quiet) or None)
+
+
+def role_counts(roles: list[Role], members: list[Member]) -> list[tuple[Role, int]]:
+    """Roles a player could ping (no bot roles), with how many members have each, most first."""
+    counts = {r.id: 0 for r in roles if not r.managed}
+    for m in members:
+        for rid in m.roles:
+            if rid in counts:
+                counts[rid] += 1
+    by_id = {r.id: r for r in roles}
+    return sorted(((by_id[i], n) for i, n in counts.items()), key=lambda rn: -rn[1])
+
+
+def auto_ping_role(roles: list[Role], members: list[Member]) -> tuple[Role, int] | None:
+    """The role most members have, if at least half of them have it (e.g. "Mitglied")."""
+    ranked = role_counts(roles, members)
+    if not ranked or not members:
+        return None
+    role, count = ranked[0]
+    return (role, count) if 2 * count >= len(members) else None
+
+
+def pick_role(roles: list[Role], ref: str) -> Role | None:
+    """Role by name ("@Mitglied", "Mitglied") or id."""
+    hit = pick_by_name([{"id": r.id, "name": r.name} for r in roles], ref.strip().lstrip("@"))
+    return next((r for r in roles if hit and r.id == hit["id"]), None)
+
+
+@dataclass(frozen=True)
+class Target:
+    """Where channel messages (SF review, announcement) go: a text channel or a thread."""
+
+    id: str
+    name: str
+    thread: bool = False
+
+
+def resolve_target(
+    client: DiscordClient,
+    guild_id: str,
+    channels: list[dict[str, str]],
+    ref: str,
+    *,
+    allow_thread: bool = True,
+) -> Target | None:
+    """Text channel by name/id; else an open thread by name; else a thread by link or id
+    (also archived ones). None if nothing (or nothing unique) matches."""
+    # private threads per player only work in a plain text channel, not an announcement one
+    usable = channels if allow_thread else [c for c in channels if c.get("type", "0") == "0"]
+    chan = pick_by_name(usable, ref)
+    if chan is not None:
+        return Target(chan["id"], chan["name"])
+    if not allow_thread:
+        return None
+    names = {c["id"]: c["name"] for c in channels}
+    thread = pick_by_name(client.active_threads(guild_id), ref)
+    if thread is None and (tid := channel_id_from_link(ref)):
+        try:
+            data = client.channel(tid)
+        except DiscordError:
+            return None
+        if data.get("type") not in THREAD_TYPES or str(data.get("guild_id")) != guild_id:
+            return None
+        thread = {"id": tid, "name": data["name"], "parent_id": str(data.get("parent_id"))}
+    if thread is None:
+        return None
+    parent = names.get(thread["parent_id"])
+    label = f"Thread „{thread['name']}“" + (f" in #{parent}" if parent else "")
+    return Target(thread["id"], label, thread=True)
 
 
 def config_path(world_dir: Path) -> Path:
@@ -162,6 +273,7 @@ class Outgoing:
     parts: list[str]
     parent_id: str | None = None  # threads: channel that holds the private threads
     role_ids: tuple[str, ...] = ()  # roles this message may ping (public announcement)
+    in_thread: bool = False  # channel messages: the target is a thread (reopen before writing)
 
     @property
     def player(self) -> str:
@@ -201,7 +313,7 @@ def prepare(
         if art == "review":
             text = discord_review(op, plan, infos, tz)
         else:
-            roles = tuple(dict.fromkeys(cfg.rollen.values()))
+            roles = ping_role_ids(cfg)
             text = discord_players(
                 op,
                 plan,
@@ -210,7 +322,17 @@ def prepare(
                 ping=role_ping(cfg),
                 unassigned=unassigned_players(plan, cfg),
             )
-        msgs = [Outgoing(art, alias, channel, (), split_discord(text), role_ids=roles)]
+        msgs = [
+            Outgoing(
+                art,
+                alias,
+                channel,
+                (),
+                split_discord(text),
+                role_ids=roles,
+                in_thread=alias in cfg.thread_kanaele,
+            )
+        ]
         return Prepared(msgs, [])
     msgs: list[Outgoing] = []
     missing: list[str] = []
@@ -332,6 +454,8 @@ def deliver(client: DiscordClient, op: Operation, msg: Outgoing) -> tuple[Operat
     saved = op.sent_message(msg.kind, msg.key)
     if saved is not None and saved.content_hash == msg.content_hash:
         return op, "unverändert"
+    if msg.in_thread and msg.channel_id is not None:
+        client.unarchive(msg.channel_id)  # archived threads cannot be written to or edited
     if saved is not None and msg.kind == "thread":
         try:  # archived threads cannot be edited
             client.unarchive(saved.channel_id)

@@ -21,6 +21,12 @@ class DiscordConfig(BaseModel):
     # Stammes-Tag (eigener Stamm + Wing) -> id of the Discord role with that name. Read from
     # the server, never hard-coded; these roles are pinged in the public announcement.
     rollen: dict[str, str] = Field(default_factory=dict)
+    # aliases from ``kanaele`` whose id is a thread, not a channel (e.g. the SF review in a
+    # thread): reopened before writing, because Discord archives quiet threads
+    thread_kanaele: list[str] = Field(default_factory=list)
+    # role name -> id of further roles pinged in the announcement, chosen by the player
+    # (e.g. "Mitglied" when the tribe role is not named like the tag); kept on refresh
+    ping_rollen: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("spieler", mode="before")
     @classmethod

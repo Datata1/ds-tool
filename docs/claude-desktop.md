@@ -93,6 +93,12 @@ Kopieren.
    nicht. Danach ordnet Claude die Spieler ihren Discord-Namen zu
    (mit Vorschlägen, du bestätigst).
 
+**SF-Review in einem Thread:** Statt eines eigenen Kanals geht auch ein Thread (z.B. „SF
+Review“ in einem bestehenden Kanal). Sag Claude den Namen des Threads oder schick den Link
+(Rechtsklick auf den Thread → „Link kopieren“). Ist der Thread privat, erwähne den Bot einmal
+darin (@Botname), damit er ihn sieht. Schläft der Thread ein, öffnet der Bot ihn vor dem
+Posten wieder. Für die privaten Spieler-Threads braucht es dagegen einen normalen Kanal.
+
 ### DS-Ultimate-API-Key (optional)
 
 Ohne Key funktioniert alles. Mit einem persönlichen Key von den DS-Ultimate-Admins:

@@ -18,7 +18,7 @@ from rich.table import Table
 
 from ap_planner import discord_sync, ingame, services, troop_collect
 from ap_planner.config import Settings
-from ap_planner.discord_bot import DiscordClient, DiscordError
+from ap_planner.discord_bot import THREAD_TYPES, DiscordClient, DiscordError
 from ap_planner.domain import battle
 from ap_planner.dsu import DsuClient, DsuLinkError
 from ap_planner.dsu_api import DsuApiClient, DsuApiError
@@ -1207,12 +1207,18 @@ def op_link(path: OpPath, key: str, link: str, world: WorldOpt = None) -> None:
 @discord_app.command("einrichten")
 def discord_setup(
     server: Annotated[str | None, typer.Option(help="Server-ID (Rechtsklick auf Server)")] = None,
-    review: Annotated[str | None, typer.Option(help="Kanal-ID für das SF-Review")] = None,
+    review: Annotated[
+        str | None, typer.Option(help="Kanal- oder Thread-ID für das SF-Review")
+    ] = None,
     ankuendigung: Annotated[
         str | None, typer.Option(help="Kanal-ID für die Ankündigung an die Spieler")
     ] = None,
     befehle: Annotated[
         str | None, typer.Option(help="Kanal-ID für die privaten Threads pro Spieler")
+    ] = None,
+    ping: Annotated[
+        str | None,
+        typer.Option(help="Rolle, die die Ankündigung anpingt (z.B. Mitglied; 'keine' = aus)"),
     ] = None,
     world: WorldOpt = None,
 ) -> None:
@@ -1230,10 +1236,39 @@ def discord_setup(
         kanaele["ankuendigung"] = ankuendigung
     if befehle:
         kanaele["befehle"] = befehle
-    cfg = cfg.model_copy(update={"guild_id": server or cfg.guild_id, "kanaele": kanaele})
+    im_thread = set(cfg.thread_kanaele)
+    given = {"review": review, "ankuendigung": ankuendigung, "befehle": befehle}
+    guild_id = server or cfg.guild_id
+    ping_rollen = dict(cfg.ping_rollen)
+    if settings.discord_bot_token and (any(given.values()) or (ping and guild_id)):
+        client = DiscordClient(settings.discord_bot_token)
+        try:  # a thread (e.g. SF review in a thread) is reopened before the bot writes
+            for alias, cid in given.items():
+                if cid:
+                    kind = client.channel(cid).get("type")
+                    (im_thread.add if kind in THREAD_TYPES else im_thread.discard)(alias)
+            if ping and guild_id:
+                choice = discord_sync.choose_ping_role(client.roles(guild_id), ping, ping_rollen)
+                ping_rollen = choice.rollen
+                if choice.problem:
+                    console.print(f"[yellow]{choice.problem}[/]")
+        except DiscordError as err:
+            console.print(f"[yellow]Kanal/Rolle nicht geprüft: {err}[/]")
+        finally:
+            client.close()
+    cfg = cfg.model_copy(
+        update={
+            "guild_id": guild_id,
+            "kanaele": kanaele,
+            "thread_kanaele": sorted(im_thread & set(kanaele)),
+            "ping_rollen": ping_rollen,
+        }
+    )
     out = discord_sync.save_config(cfg, settings.world_dir)
     console.print(f"Gespeichert in {out}")
     console.print(f"Server: {cfg.guild_id or '-'} · Kanäle: {cfg.kanaele or '-'}")
+    if cfg.ping_rollen:
+        console.print("Ankündigung pingt: " + ", ".join(f"@{n}" for n in cfg.ping_rollen))
     if not settings.discord_bot_token:
         console.print("[yellow]Noch kein Bot-Token: AP_DISCORD_BOT_TOKEN in .env eintragen.[/]")
 

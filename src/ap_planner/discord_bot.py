@@ -50,7 +50,11 @@ class DiscordError(RuntimeError):
 # Send Messages in Threads
 BOT_PERMISSIONS = 1024 + 2048 + 65536 + (1 << 36) + (1 << 38)
 TEXT_CHANNEL = 0
+ANNOUNCEMENT_CHANNEL = 5  # bots can post there too (no private threads, though)
+ANNOUNCEMENT_THREAD = 10
+PUBLIC_THREAD = 11
 PRIVATE_THREAD = 12
+THREAD_TYPES = (ANNOUNCEMENT_THREAD, PUBLIC_THREAD, PRIVATE_THREAD)
 # Longest auto-archive time (7 days); the bot reopens archived threads before writing.
 THREAD_ARCHIVE_MINUTES = 10080
 
@@ -65,14 +69,40 @@ def application_id(token: str) -> str | None:
     return value if value.isdigit() else None
 
 
+def _plain(name: str) -> str:
+    """Name without emoji, separators and case: "📢・Ankündigungen" -> "ankündigungen"."""
+    return "".join(ch for ch in name.casefold() if ch.isalnum())
+
+
 def pick_by_name(items: list[dict[str, str]], ref: str) -> dict[str, str] | None:
-    """Server/channel by id or name (exact, else a unique partial match; '#' is ignored)."""
+    """Server/channel by id or name (exact, also without emoji/separators, else a unique
+    partial match of at least 4 letters or half the name, so "off" never picks "off-topic")."""
     ref = ref.strip().lstrip("#").casefold()
     for it in items:
         if ref in (it["id"], it["name"].casefold()):
             return it
-    hits = [it for it in items if ref in it["name"].casefold()]
+    plain = _plain(ref)
+    if not plain:
+        return None
+    exact = [it for it in items if _plain(it["name"]) == plain]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    hits = [
+        it
+        for it in items
+        if plain in _plain(it["name"])
+        and (len(plain) >= 4 or 2 * len(plain) >= len(_plain(it["name"])))
+    ]
     return hits[0] if len(hits) == 1 else None
+
+
+def channel_id_from_link(ref: str) -> str | None:
+    """Id from a Discord link (``…/channels/<server>/<channel or thread>``) or a bare id."""
+    ref = ref.strip().rstrip("/")
+    last = ref.rsplit("/", 1)[-1]
+    if "discord" in ref and "/channels/" in ref and last.isdigit():
+        return last
+    return ref if ref.isdigit() else None
 
 
 def invite_url(app_id: str) -> str:
@@ -89,6 +119,7 @@ class Member:
     username: str
     global_name: str | None
     nick: str | None
+    roles: tuple[str, ...] = ()  # role ids
 
     @property
     def names(self) -> list[str]:
@@ -105,6 +136,7 @@ class Role:
     id: str
     name: str
     mentionable: bool  # else only a bot with "Mention all roles" can ping it
+    managed: bool = False  # belongs to a bot or integration, never a ping role
 
 
 class DiscordClient:
@@ -181,18 +213,31 @@ class DiscordClient:
         ]
 
     def text_channels(self, guild_id: str) -> list[dict[str, str]]:
-        """Text channels of a server: [{id, name}] in Discord's order."""
+        """Text and announcement channels of a server: [{id, name, type}] in Discord's order."""
         chans = sorted(
             (c for c in self._request("GET", f"/guilds/{guild_id}/channels")
-             if c.get("type") == TEXT_CHANNEL),
+             if c.get("type") in (TEXT_CHANNEL, ANNOUNCEMENT_CHANNEL)),
             key=lambda c: c.get("position", 0),
         )  # fmt: skip
-        return [{"id": str(c["id"]), "name": c["name"]} for c in chans]
+        return [{"id": str(c["id"]), "name": c["name"], "type": str(c["type"])} for c in chans]
+
+    def active_threads(self, guild_id: str) -> list[dict[str, str]]:
+        """Open threads of a server: [{id, name, parent_id}] (archived ones are missing)."""
+        data = self._request("GET", f"/guilds/{guild_id}/threads/active") or {}
+        return [
+            {"id": str(t["id"]), "name": t["name"], "parent_id": str(t.get("parent_id") or "")}
+            for t in data.get("threads", [])
+            if t.get("type") in THREAD_TYPES
+        ]
+
+    def channel(self, channel_id: str) -> dict[str, Any]:
+        """One channel or thread (also archived threads, if the bot may see them)."""
+        return self._request("GET", f"/channels/{channel_id}")
 
     def roles(self, guild_id: str) -> list[Role]:
         """Roles of a server (without @everyone)."""
         return [
-            Role(str(r["id"]), r["name"], bool(r.get("mentionable")))
+            Role(str(r["id"]), r["name"], bool(r.get("mentionable")), bool(r.get("managed")))
             for r in self._request("GET", f"/guilds/{guild_id}/roles")
             if str(r["id"]) != guild_id  # @everyone has the id of the server
         ]
@@ -232,7 +277,11 @@ class DiscordClient:
                     continue
                 out.append(
                     Member(
-                        str(user["id"]), user["username"], user.get("global_name"), m.get("nick")
+                        str(user["id"]),
+                        user["username"],
+                        user.get("global_name"),
+                        m.get("nick"),
+                        tuple(str(r) for r in m.get("roles", [])),
                     )
                 )
             if len(page) < 1000:
