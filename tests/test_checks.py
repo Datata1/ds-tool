@@ -106,3 +106,21 @@ def test_merge_into_existing_plan_includes_manual_attacks() -> None:
     new = _cmd(3, CommandType.ATTACK, {Unit.AXE: 100}, 0)
     plan = Plan(world="de260", name="t", created_at=NOW, commands=[new], existing=[manual, old])
     assert import_commands(plan, order, 99) == [new, manual]  # the plan's own rows not again
+
+
+def test_smaller_off_before_bigger_one_is_flagged(world: WorldConfig) -> None:
+    small = {Unit.AXE: 2000, Unit.LIGHT: 200}
+    big = {Unit.AXE: 6000, Unit.LIGHT: 2000}
+    srcs = [_src(1, small), _src(2, big), _src(3, {Unit.SNOB: 1, Unit.AXE: 100})]
+    plan = Plan(
+        world="de260", name="t", created_at=NOW,
+        commands=[
+            _cmd(1, CommandType.ATTACK, small, 3),  # sent first -> lands first
+            _cmd(2, CommandType.ATTACK, big, 4),
+            _cmd(3, CommandType.CONQUEST, {Unit.SNOB: 1, Unit.AXE: 100}, 6),
+        ],
+    )  # fmt: skip
+    rep = run_checks(OP, plan, world, srcs, {99: "510|500"}, now=NOW)
+    [warn] = [w for w in rep.warnings if "Größte Off zuerst" in w]
+    assert "p2" in warn
+    assert "nach p1" in warn

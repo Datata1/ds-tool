@@ -214,9 +214,20 @@ def resolve_target(
         thread = {"id": tid, "name": data["name"], "parent_id": str(data.get("parent_id"))}
     if thread is None:
         return None
-    parent = names.get(thread["parent_id"])
-    label = f"Thread „{thread['name']}“" + (f" in #{parent}" if parent else "")
-    return Target(thread["id"], label, thread=True)
+    return Target(thread["id"], _thread_label(thread["name"], names.get(thread["parent_id"])), True)
+
+
+def _thread_label(name: str, parent: str | None) -> str:
+    return f"Thread „{name}“" + (f" in #{parent}" if parent else "")
+
+
+def thread_label(client: DiscordClient, thread_id: str, names: dict[str, str]) -> str:
+    """Readable name of a saved thread, e.g. „Off Pläne Review“ in #führung (else its id)."""
+    try:
+        data = client.channel(thread_id)
+    except DiscordError:
+        return f"Thread ({thread_id})"
+    return _thread_label(str(data.get("name", thread_id)), names.get(str(data.get("parent_id"))))
 
 
 def config_path(world_dir: Path) -> Path:

@@ -18,6 +18,7 @@ unter `data/` und kommt **nicht** ins Git-Repo.
 | `off_send_gap_s` | Sicherheitsabstand Off vor AG (s) | `2` |
 | `allow_second_break` | Sekunde brechen erlaubt | `true` |
 | `max_troop_age_hours` | Truppendaten veraltet ab | `24` |
+| `google_doc` | Spieler-Dokument als Google Doc. `false`: kein Doc, das SF-Review geht ohne Doc raus | `true` |
 | `preferences` | Freitext-Vorlieben, die der Agent beachten muss | siehe unten |
 
 ```yaml

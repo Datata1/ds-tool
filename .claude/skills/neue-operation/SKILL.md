@@ -90,7 +90,7 @@ Zusammenfassung zeigen und bestätigen lassen, bevor gerechnet wird.
 1. `uv run ap op solve <pfad>/operation.yaml`, dann **immer** `uv run ap op check <pfad>/operation.yaml`.
    **Fehler** (doppelte Zuweisung, AG ohne Off davor, Abschick vorbei) zuerst beheben.
    **Hinweise** erklären. **Freie Truppen** als Option anbieten.
-2. Steht der Plan ohne Fehler, **sofort das Google Doc** anlegen bzw. (bei Änderungen) dasselbe
+2. Steht der Plan ohne Fehler (und ist `google_doc` im Profil nicht aus), **sofort das Google Doc** anlegen bzw. (bei Änderungen) dasselbe
    Doc neu befüllen und für alle mit Link lesbar freigeben: `/google-doc`. Das Doc zeigt immer
    den aktuellsten Plan; ohne aktuelles Doc geht das SF-Review nicht raus.
 3. `review.md` kurz zusammenfassen: Ziele, Fehlmengen mit Grund (z.B. „Losschickzeit außerhalb

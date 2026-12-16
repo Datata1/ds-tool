@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from ap_planner.domain.morale import attack_blocked, morale_pct, point_ratio
@@ -173,6 +174,29 @@ def check_ordering(report: CheckReport, op: Operation, plan: Plan, coords: dict[
         )
 
 
+def check_off_order(
+    report: CheckReport, world: WorldConfig, plan: Plan, coords: dict[int, str]
+) -> None:
+    """Trains: our offs land largest first (the big one breaks the deff for the rest)."""
+    by_target: dict[int, list[PlannedCommand]] = defaultdict(list)
+    for c in player_commands(plan):
+        by_target[c.target_id].append(c)
+    for tid, cmds in by_target.items():
+        if not any(c.type == CommandType.CONQUEST for c in cmds):
+            continue
+        offs = sorted(
+            (c for c in cmds if c.type in OFFS and c.role != "tab"),
+            key=lambda c: (c.arrival, c.send),
+        )
+        for first, later in pairwise(offs):
+            if _pop(world, first.units) < _pop(world, later.units):
+                report.warnings.append(
+                    f"{coords.get(tid, str(tid))}: Größte Off zuerst nicht eingehalten - "
+                    f"{later.note.split(' -> ')[0]} ({_pop(world, later.units)} Plätze) landet "
+                    f"nach {first.note.split(' -> ')[0]} ({_pop(world, first.units)} Plätze)."
+                )
+
+
 def check_times(
     report: CheckReport,
     world: WorldConfig,
@@ -329,6 +353,7 @@ def run_checks(
     by_id = {s.village.id: s for s in sources}
     used = check_troops(report, world, op, by_id, player_commands(plan))
     check_ordering(report, op, plan, coords)
+    check_off_order(report, world, plan, coords)
     check_times(report, world, op, plan, by_id, now=now, tz=tz)
     if points is not None:
         check_morale_ratio(

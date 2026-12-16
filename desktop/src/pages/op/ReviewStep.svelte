@@ -29,6 +29,12 @@
   {#key status.dsu_ziele}<DsuLinks {op} kind="pro_ziel" />{/key}
 </PreviewStep>
 
+{#if status.doc === "aus"}
+<div class="card">
+  <h2 style="margin: 0">2. Google Doc</h2>
+  <p class="muted">Abgeschaltet (Einrichtung → Vorgaben): Das Review geht ohne Doc raus, die DS-Ultimate-Pläne pro Ziel reichen.</p>
+</div>
+{:else}
 <div class="card">
   <div class="row" style="justify-content: space-between">
     <h2 style="margin: 0">2. Google Doc</h2>
@@ -75,11 +81,12 @@
     {#if doc}<p class="hint">{doc.aktion.join(", ")}</p>{/if}
   {/if}
 </div>
+{/if}
 
 {#if status.discord}
   <PreviewStep
     title="3. Review-Nachricht an die SF"
-    description="Ein Block pro Zieldorf mit DS-Ultimate-Link, oben der Link zum Google Doc. Geht erst, wenn das Doc aktuell ist."
+    description={status.doc === "aus" ? "Ein Block pro Zieldorf mit DS-Ultimate-Link." : "Ein Block pro Zieldorf mit DS-Ultimate-Link, oben der Link zum Google Doc. Geht erst, wenn das Doc aktuell ist."}
     usecase="discord_send"
     args={{ name: op, art: "review" }}
     stepState={status.review}

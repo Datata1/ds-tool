@@ -45,7 +45,7 @@
       status.fehler === 0 &&
       status.befehle_anzahl > 0 &&
       status.dsu_ziele === "aktuell" &&
-      (!status.google || status.doc === "aktuell") &&
+      (!status.google || status.doc === "aktuell" || status.doc === "aus") &&
       ok(status.review),
     freigabe: status?.status === "approved",
     spieler:

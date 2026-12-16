@@ -134,6 +134,7 @@ def overview() -> dict[str, Any]:
     if troops:
         newest = max(datetime.fromisoformat(c) for _, _, c in troops)
         out["truppen_stand"] = newest.astimezone(_zone()).strftime("%d.%m. %H:%M")
+        out["stamm"] = _strength()
     ops = list_operations()
     out["operationen_anzahl"] = len(ops)
     # newest first, short: the full list is list_operations
@@ -508,7 +509,37 @@ def import_troops_from_clipboard(wait_seconds: float = 30) -> dict[str, Any]:
         "nicht_auf_karte": [str(v.coord) for v in result.unknown],
         "fertig": f"{len(status.done)}/{len(status.players)} Spieler",
         "fehlen_noch": [p.name for p in status.missing],
+        "stamm": _strength(),
     }
+
+
+def _num(n: int) -> str:
+    """German thousands separator: 14069 -> 14.069."""
+    return f"{n:,}".replace(",", ".")
+
+
+def _strength() -> dict[str, Any]:
+    """Short summary of the tribe: full offs (largest first) and AGs, from the troop data."""
+    profile = services.load_profile(settings.world_dir)
+    if profile is None:
+        return {}
+    own = services.own_villages(_store(), list(profile.own_tribes))
+    s = strategy.tribe_strength(own, profile.off_min_pop)
+    out: dict[str, Any] = {
+        "volle_offs": len(s.full_offs),
+        "ags": s.nobles,
+        "doerfer_mit_truppen": s.villages,
+        "volle_off_heisst": f"ab {_num(profile.off_min_pop)} Off-Plätzen mit Axt, LKav, Rammen",
+        "staerkste_offs": [
+            f"{v.player} {v.village.coord} ({_num(v.off_pop())})" for v in s.full_offs[:5]
+        ],
+    }
+    if s.big_without_rams:
+        out["keine_volle_off"] = [
+            f"{v.player} {v.village.coord}: genug Plätze, aber ohne Axt, LKav oder Rammen"
+            for v in s.big_without_rams
+        ]
+    return out
 
 
 _collector: troop_collect.ClipboardCollector | None = None
@@ -608,6 +639,7 @@ def import_troops(text: str) -> dict[str, Any]:
         "imported": len(result.rows),
         "per_player": result.by_owner,
         "not_on_map": [str(v.coord) for v in result.unknown],
+        "stamm": _strength(),
     }
 
 
@@ -884,7 +916,7 @@ def solve_operation(name: str) -> dict[str, Any]:
             "Es gibt schon DS-Ultimate-Pläne. Nach dem Neuberechnen mit "
             "dsu_publish(aktualisieren=true) neu befüllen (Links bleiben gleich)."
         )
-    if not report.errors:
+    if not report.errors and _doc_enabled():
         # the doc always mirrors the latest plan: create it on the first plan, then rewrite
         result["google_doc"] = _gdoc_report(name, path)
     return result
@@ -944,7 +976,11 @@ def operation_status(name: str) -> dict[str, Any]:
     doc = services.gdoc_state(store, op, plan, settings.timezone)
     out["dsu_ziele"] = _dsu_state(store, op, plan, "target")
     out["dsu_spieler"] = _dsu_state(store, op, plan, "player")
-    out["doc"] = "aktuell" if doc.ready else ("veraltet" if op.gdoc_id else "fehlt")
+    out["doc"] = (
+        "aus"
+        if not _doc_enabled()
+        else ("aktuell" if doc.ready else ("veraltet" if op.gdoc_id else "fehlt"))
+    )
     out["doc_link"] = doc.view_link
     out["review"], _ = _messages_state(store, op, plan, "review")
     art: discord_sync.Art = (
@@ -1454,7 +1490,15 @@ def _gdoc_steps(name: str, state: services.GdocState, gdoc_id: str | None) -> li
     return steps
 
 
+def _doc_enabled() -> bool:
+    """Google Doc switched on in the profile (default)?"""
+    profile = services.load_profile(settings.world_dir)
+    return profile is None or profile.google_doc
+
+
 def _gdoc_report(name: str, path: Path) -> dict[str, Any]:
+    if not _doc_enabled():  # switched off in the profile: no doc, no steps, review without it
+        return {"status": "aus", "geteilt": False}
     op = services.load_operation(path)
     plan = services.load_plan(path)
     state = services.gdoc_state(_store(), op, plan, settings.timezone)
@@ -1725,7 +1769,10 @@ def discord_setup(
         kanaele = dict(cfg.kanaele) if same_guild else {}
         im_thread = set(cfg.thread_kanaele) if same_guild else set()
         names = {c["id"]: c["name"] for c in channels}
-        names |= {cfg.kanaele[a]: f"Thread ({cfg.kanaele[a]})" for a in im_thread & set(kanaele)}
+        names |= {
+            cfg.kanaele[a]: discord_sync.thread_label(client, cfg.kanaele[a], names)
+            for a in im_thread & set(kanaele)
+        }
         refs = {"review": review_channel, "ankuendigung": announce_channel}
         refs["befehle"] = commands_channel
         probleme = _set_channels(client, guild["id"], channels, refs, kanaele, im_thread, names)

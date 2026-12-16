@@ -10,7 +10,7 @@ import pytest
 from ap_planner import services
 from ap_planner.domain import strategy
 from ap_planner.ingest.store import WorldStore
-from ap_planner.models.map import Coord
+from ap_planner.models.map import Coord, Village
 from ap_planner.models.profile import Profile
 from ap_planner.models.troops import TroopSnapshot, VillageTroops
 from ap_planner.models.world import Unit
@@ -97,3 +97,18 @@ def test_negative_margin_scores_lower(store: WorldStore) -> None:
     assert risky.readel_margin_s is not None
     assert risky.readel_margin_s < 0
     assert risky.score < safe.score
+
+
+def test_tribe_strength_counts_only_real_offs() -> None:
+    def own(vid: int, units: dict[Unit, int]) -> strategy.OwnVillage:
+        v = Village(id=vid, name="v", x=500, y=500 + vid, player_id=1, points=3000, bonus=0)
+        return strategy.OwnVillage(v, f"p{vid}", 3000, units)
+
+    big = own(1, {Unit.AXE: 4000, Unit.LIGHT: 2000, Unit.RAM: 180, Unit.SNOB: 1})
+    small = own(2, {Unit.AXE: 3000, Unit.LIGHT: 600, Unit.RAM: 100})
+    no_rams = own(3, {Unit.AXE: 100, Unit.LIGHT: 2500, Unit.SNOB: 2})
+    deff = own(4, {Unit.SPEAR: 3000, Unit.SWORD: 3000})
+    s = strategy.tribe_strength([small, deff, no_rams, big], 5000)
+    assert s.full_offs == [big, small]  # largest first
+    assert s.big_without_rams == [no_rams]
+    assert s.nobles == 3

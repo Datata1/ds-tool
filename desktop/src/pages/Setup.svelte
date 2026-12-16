@@ -168,6 +168,8 @@
         <label>Weltstart<input type="date" bind:value={profile.world_start} /><span class="hint">Für den 10:1-Schutz neuer Spieler.</span></label>
         <label>Truppendaten höchstens (h) alt<input type="number" bind:value={profile.max_troop_age_hours} /><span class="hint">Ältere Daten werden als Warnung gemeldet.</span></label>
       </div>
+      <label class="inline" style="margin-top: 0.75rem"><input type="checkbox" bind:checked={profile.google_doc} /> Google Doc für die Spieler anlegen</label>
+      <span class="hint">Aus: Das SF-Review geht ohne Doc raus, die DS-Ultimate-Pläne pro Ziel reichen.</span>
       <label style="margin-top: 0.75rem">Strategie-Vorlieben (eine pro Zeile)
         <textarea bind:value={profile.pref_text}></textarea>
         <span class="hint">Freitext für Claude, z.B. „Fakes nie aus Dörfern mit eingehenden Angriffen“.</span>

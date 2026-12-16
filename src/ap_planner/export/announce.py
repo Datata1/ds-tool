@@ -49,7 +49,8 @@ def _summary(cmds: list[PlannedCommand]) -> str:
             parts.append(f"{n} {one if n == 1 else many} ({_players(by_kind[kind])})")
     if "Unterst." in by_kind:
         n = len(by_kind["Unterst."])
-        parts.append(f"Flexdeff nach dem letzten AG ({n}× {_players(by_kind['Unterst.'])})")
+        what = "1 Flexdeff" if n == 1 else f"{n} Flexdeffs"
+        parts.append(f"{what} nach dem letzten AG ({_players(by_kind['Unterst.'])})")
     for kind, (one, many) in {
         "Fake": ("Fake", "Fakes"),
         "Fake-AG": ("Fake-AG", "Fake-AGs"),
@@ -71,7 +72,10 @@ def _arrivals(cmds: list[PlannedCommand], zone: ZoneInfo) -> str:
 
 
 def _rules(op: Operation) -> str:
-    rules = ["Offs werden immer VOR den AGs losgeschickt (gleiche Sekunde = Abschick-Reihenfolge)."]
+    rules = [
+        "Jede Off landet VOR den AGs: in derselben Sekunde früher losgeschickt "
+        "(gleiche Sekunde = Abschick-Reihenfolge) oder eine Sekunde früher. Größte Off zuerst."
+    ]
     if any(t.support for t in op.targets):
         rules.append("Flexdeff landet erst nach dem letzten AG.")
     if op.home_guard:

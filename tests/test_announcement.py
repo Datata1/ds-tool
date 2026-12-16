@@ -10,7 +10,7 @@ import pytest
 
 from ap_planner import discord_sync
 from ap_planner.discord_bot import DiscordClient, Role, allowed_mentions
-from ap_planner.export.announce import discord_players
+from ap_planner.export.announce import _summary, discord_players
 from ap_planner.ingest.store import WorldStore
 from ap_planner.models.discord import DiscordConfig
 from ap_planner.models.operation import Operation
@@ -145,3 +145,17 @@ def test_unassigned_accounts_asked_to_contact_sf(store: WorldStore) -> None:
     cfg = DiscordConfig(kanaele={"befehle": "B"}, spieler={"Graf": ["55"], "Suea": ["66"]})
     (msg,) = discord_sync.prepare(store, _op(), _plan(), cfg, "spieler", tz=TZ).messages
     assert "SF melden" not in msg.parts[0]
+
+
+def test_flexdeff_summary_counts_commands_not_a_player() -> None:
+    t0 = datetime(2026, 12, 17, 17, 0, tzinfo=UTC)
+
+    def sup(sid: int, who: str) -> PlannedCommand:
+        return PlannedCommand(
+            source_id=sid, target_id=9, units={Unit.SPEAR: 500}, slowest_unit=Unit.SPEAR,
+            type=CommandType.SUPPORT, arrival=t0, send=t0 - timedelta(hours=1),
+            travel=timedelta(hours=1), note=f"{who} -> X",
+        )  # fmt: skip
+
+    text = _summary([sup(1, "2eddy2"), sup(2, "leiti10"), sup(3, "Rage"), sup(4, "Rage")])
+    assert text == "4 Flexdeffs nach dem letzten AG (2eddy2, leiti10, Rage ×2)"  # noqa: RUF001

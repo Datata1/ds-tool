@@ -380,3 +380,21 @@ def test_shortfall_names_the_send_window(world: WorldConfig) -> None:
     early = op.model_copy(update={"arrival": datetime(2026, 11, 7, 8, 0, tzinfo=TZ)})
     res = plan_operation(early, world, [_source(1, 505, 500, OFF)], [_target(early)], now=NOW)
     assert any("außerhalb des Abschickfensters (07:00-23:00)" in s for s in res.shortfalls)
+
+
+def test_largest_off_lands_first(world: WorldConfig) -> None:
+    op = _op(offs=2, nobles=1)
+    small = {Unit.AXE: 2000, Unit.LIGHT: 500, Unit.RAM: 100}
+    big = {Unit.AXE: 6000, Unit.LIGHT: 2500, Unit.RAM: 250}
+    sources = [
+        _source(1, 500, 500, small),  # 10 fields: sent first
+        _source(2, 504, 500, big),  # 6 fields: sent later -> would land after the small one
+        _source(3, 508, 500, {Unit.SNOB: 1, Unit.AXE: 200}),  # AG from close by
+    ]
+    res = plan_operation(op, world, sources, [_target(op)], now=NOW)
+    offs = {c.source_id: c for c in res.plan.commands if c.type == CommandType.ATTACK}
+    ag = next(c for c in res.plan.commands if c.type == CommandType.CONQUEST)
+    assert offs[2].arrival == offs[1].arrival - timedelta(seconds=1)  # big one first
+    assert offs[1].arrival == ag.arrival  # small one stays in the AG second, sent before it
+    assert offs[1].send < ag.send
+    assert any("Größte Off zuerst" in w for w in res.plan.warnings)

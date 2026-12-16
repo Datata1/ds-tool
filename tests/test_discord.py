@@ -356,3 +356,15 @@ def test_auto_ping_role_is_the_role_most_members_have() -> None:
     assert discord_sync.auto_ping_role(roles, members[3:]) is None  # nobody has a role
     both = discord_sync.choose_ping_role(roles, "Mitglied, @SF", {})
     assert both.rollen == {"Mitglied": "7", "SF": "8"}
+
+
+@respx.mock
+def test_saved_thread_is_shown_by_name() -> None:
+    respx.get(f"{API}/channels/50").respond(
+        json={"id": "50", "name": "Off Pläne Review", "parent_id": "10", "type": 11}
+    )
+    respx.get(f"{API}/channels/51").respond(status_code=404, json={"message": "Unknown"})
+    client = DiscordClient("x")
+    names = {"10": "führung"}
+    assert discord_sync.thread_label(client, "50", names) == "Thread „Off Pläne Review“ in #führung"
+    assert discord_sync.thread_label(client, "51", names) == "Thread (51)"

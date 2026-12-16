@@ -294,3 +294,16 @@ def test_fake_target_suggestions(world: Settings, client: TestClient) -> None:
     assert [v["coord"] for v in r] == ["478|535"]
     assert r[0]["naechstes_ziel"] == "481|521"
     assert client.post("/api/call/fake_ziele_vorschlag", json={"ziele": []}).status_code == 400
+
+
+def test_google_doc_switched_off_in_profile(world: Settings, client: TestClient) -> None:
+    services.save_profile(
+        Profile(world="de260", own_tribes=["RAK"], google_doc=False), world.world_dir
+    )
+    _write_op(world)
+    st = client.post("/api/call/operation_status", json={"name": "test"}).json()["result"]
+    assert st["doc"] == "aus"
+    path = world.world_dir / "ops" / "test" / "operation.yaml"
+    assert usecases._gdoc_report("test", path) == {"status": "aus", "geteilt": False}
+    usecases._require_doc_for_review("test", path)  # no doc needed -> no error
+    assert usecases.set_status("test", "in_review") == "Status: in_review"

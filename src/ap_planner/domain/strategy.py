@@ -55,6 +55,29 @@ class OwnVillage:
         return max((world.unit_speed_min(u) for u in present), default=None)
 
 
+def is_full_off(v: OwnVillage, min_pop: int) -> bool:
+    """A usable off: enough off places AND axes, light cavalry and rams (else the wall stays)."""
+    has = all(v.units.get(u, 0) > 0 for u in (Unit.AXE, Unit.LIGHT, Unit.RAM))
+    return has and v.off_pop() >= min_pop
+
+
+@dataclass(frozen=True)
+class Strength:
+    """What the tribe can send right now (from the imported troops)."""
+
+    full_offs: list[OwnVillage]  # largest first
+    big_without_rams: list[OwnVillage]  # enough places, but no rams/axes/LKav -> not a full off
+    nobles: int
+    villages: int
+
+
+def tribe_strength(villages: list[OwnVillage], min_pop: int) -> Strength:
+    full = sorted((v for v in villages if is_full_off(v, min_pop)), key=lambda v: -v.off_pop())
+    rest = [v for v in villages if v.off_pop() >= min_pop and not is_full_off(v, min_pop)]
+    nobles = sum(v.units.get(Unit.SNOB, 0) for v in villages)
+    return Strength(full, rest, nobles, len(villages))
+
+
 @dataclass(frozen=True)
 class Candidate:
     village: Village

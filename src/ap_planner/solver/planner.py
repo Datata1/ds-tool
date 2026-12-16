@@ -837,6 +837,67 @@ def _plan_supports(
     return out
 
 
+def _largest_off_first(
+    ctx: _Ctx, commands: list[PlannedCommand], warnings: list[str]
+) -> list[PlannedCommand]:
+    """Offs of a train land in descending size: same second = send order, so a big off sent
+    after a smaller one moves to an earlier second (never later: it must stay before the AGs).
+    Not into the night bonus, not out of the send window, not into the past."""
+    gap = timedelta(seconds=ctx.op.off_send_gap_s)
+    one = timedelta(seconds=1)
+    coords = {t.village.id: t.village.coord for t in ctx.targets}
+    trains = {c.target_id for c in commands if c.type == CommandType.CONQUEST}
+    moved: dict[int, PlannedCommand] = {}
+    for tid in trains:
+        offs = [
+            (i, c)
+            for i, c in enumerate(commands)
+            if c.target_id == tid and c.type == CommandType.ATTACK and c.role != "tab"
+        ]
+        offs.sort(key=lambda ic: _pop(ctx.world, ic[1].units))  # smallest first
+        after: PlannedCommand | None = None  # the next smaller off, already in place
+        for i, cmd in offs:
+            c = cmd
+            if after is not None and not _off_before(
+                (c.arrival, c.send), (after.arrival, after.send), gap
+            ):
+                shift = c.arrival - after.arrival + one
+                new = c.model_copy(update={"arrival": c.arrival - shift, "send": c.send - shift})
+                local = new.send.astimezone(ctx.tz)
+                if (
+                    in_night_bonus(ctx.world.night, new.arrival, str(ctx.tz))
+                    or not ctx.op.send_window.contains(local.time())
+                    or new.send <= ctx.now
+                ):
+                    warnings.append(
+                        f"{coords[tid]}: Off von {c.note.split(' -> ')[0]} ist größer, landet aber "
+                        "nach einer kleineren - früher geht nicht (Nachtbonus, Losschick-Fenster "
+                        "oder schon vorbei)."
+                    )
+                else:
+                    moved[i] = c = new
+            after = c
+    if moved:
+        warnings.append(
+            f"Größte Off zuerst: {len(moved)} Off(s) landen dafür 1 s früher (eine Off, die "
+            "später losgeht, landet in derselben Sekunde sonst nach der kleineren)."
+        )
+    return [moved.get(i, c) for i, c in enumerate(commands)]
+
+
+def _fixed_summary(fixed: list[PlannedCommand]) -> str:
+    """Where the fixed commands of a target come from, e.g. "1 von Hand eingetragener Angriff"."""
+    hand = sum(1 for c in fixed if "manual" in c.origin)
+    dsu = len(fixed) - hand
+    parts = []
+    if hand:
+        what = "von Hand eingetragener Angriff" if hand == 1 else "von Hand eingetragene Angriffe"
+        parts.append(f"{hand} {what}")
+    if dsu:
+        parts.append(f"{dsu} Angriff{'e' if dsu > 1 else ''} aus dem DS-Ultimate-Plan")
+    return " und ".join(parts)
+
+
 def plan_operation(
     op: Operation,
     world: WorldConfig,
@@ -890,10 +951,7 @@ def plan_operation(
             )
         fixed = ctx.existing.get(t.village.id, [])
         if fixed:
-            warnings.append(
-                f"{t.village.coord}: {len(fixed)} bestehende Angriffe aus dem DS-Ultimate-Plan "
-                "berücksichtigt."
-            )
+            warnings.append(f"{t.village.coord}: {_fixed_summary(fixed)} berücksichtigt.")
             ours = arrivals[t.village.id]
             real = [c for c in fixed if c.type != CommandType.FAKE]
             other = sorted(
@@ -917,7 +975,7 @@ def plan_operation(
                 f"{t.village.coord}: Wing-AG von {f.note.split(' -> ')[0]} (Abschick "
                 f"{f.send:%H:%M:%S}, Ankunft {f.arrival:%H:%M:%S}) hat KEINE Off davor!"
             )
-    commands = _commands(ctx, solver)
+    commands = _largest_off_first(ctx, _commands(ctx, solver), warnings)
     commands += _plan_supports(ctx, commands, warnings)
     commands.sort(key=lambda c: (c.send, c.source_id))
     plan = Plan(

@@ -45,6 +45,9 @@ class Profile(BaseModel):
     off_send_gap_s: int = 2
     allow_second_break: bool = True
     max_troop_age_hours: int = 24
+    # Player document as Google Doc. False: no doc, the SF review goes out without it
+    # (the DS-Ultimate plans per target are enough).
+    google_doc: bool = True
 
     # Free-text strategy preferences the planning agent must respect,
     # e.g. "Fakes nie aus Dörfern mit eingehenden Angriffen".

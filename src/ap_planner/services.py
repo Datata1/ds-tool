@@ -660,8 +660,9 @@ def solve_operation(
     plan.warnings.extend(notes + moved_notes)
     if kept_own:
         plan.warnings.append(
-            f"{len(kept_own)} bestehende Main-Angriffe werden behalten (Truppen als verbraucht "
-            "gerechnet, sie stehen auch in den Spieler-Plänen)."
+            f"{len(kept_own)} feste eigene Angriffe (von Hand eingetragen oder schon im Plan) "
+            "werden übernommen: Truppen als verbraucht gerechnet, sie stehen auch in den "
+            "Spieler-Plänen."
         )
     if dropped:
         plan.warnings.append(
